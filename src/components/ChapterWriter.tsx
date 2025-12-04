@@ -1,8 +1,8 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { toast } from "sonner";
-import { Loader2, FileText, Download, Sparkles, List, RotateCcw } from "lucide-react";
+import { Loader2, FileText, Download, Sparkles, List, RotateCcw, Upload, Plus, Trash2, FileText as FileIcon, FileUp } from "lucide-react";
 import { BookProject, Chapter, ChapterSection, getChapterLengthPreset, Resource } from "@/types/book";
 import { storageUtils } from "@/lib/storage";
 import { geminiApi, isQuotaError } from "@/lib/gemini";
@@ -15,7 +15,83 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Upload, Plus, Trash2, FileText as FileIcon } from "lucide-react";
+
+const MAX_SUMMARY_CHAPTERS = 6;
+const MAX_CONTINUITY_NOTES = 40;
+const SUMMARY_SNIPPET_LENGTH = 800;
+const MAX_CONTEXT_CHAPTERS = 2;
+
+interface ContinuityContextPack {
+  previousChaptersContext: string;
+  chapterSummaries: string;
+  continuityBrief: string;
+}
+
+interface ContinuityTimelineItem {
+  chapterNumber: number;
+  note: string;
+}
+
+const getChapterSummarySnippet = (chapter: Chapter): string => {
+  if (chapter.summary && chapter.summary.trim().length > 0) {
+    return chapter.summary.trim();
+  }
+
+  const content = chapter.content || "";
+  if (!content) return "";
+
+  const snippet = content.substring(0, SUMMARY_SNIPPET_LENGTH);
+  return content.length > SUMMARY_SNIPPET_LENGTH ? `${snippet}...` : snippet;
+};
+
+const buildContinuityContext = (chapters: Chapter[]): ContinuityContextPack => {
+  if (!chapters || chapters.length === 0) {
+    return {
+      previousChaptersContext: "",
+      chapterSummaries: "",
+      continuityBrief: "",
+    };
+  }
+
+  const summarySlice = chapters.slice(-MAX_SUMMARY_CHAPTERS);
+  const chapterSummaries = summarySlice
+    .map((chapter) => `Chapter ${chapter.number}: ${chapter.title}\n${getChapterSummarySnippet(chapter)}`)
+    .join("\n\n");
+
+  const continuityNotes = chapters
+    .flatMap((chapter) => chapter.continuityNotes || [])
+    .slice(-MAX_CONTINUITY_NOTES);
+
+  const continuityBrief = continuityNotes
+    .map((note, idx) => `${idx + 1}. ${note}`)
+    .join("\n");
+
+  const contextChapters = chapters.slice(-Math.min(MAX_CONTEXT_CHAPTERS, chapters.length));
+  const previousChaptersContext = contextChapters
+    .map((chapter, idx) => {
+      const isMostRecent = idx === contextChapters.length - 1;
+      const label = isMostRecent ? "Full context" : "Condensed context";
+      const snippet = isMostRecent ? chapter.content : getChapterSummarySnippet(chapter);
+      return `Chapter ${chapter.number}: ${chapter.title} (${label})\n${snippet}`;
+    })
+    .join("\n\n");
+
+  return {
+    previousChaptersContext,
+    chapterSummaries,
+    continuityBrief,
+  };
+};
+
+const collectContinuityTimeline = (chapters: Chapter[]): ContinuityTimelineItem[] => {
+  const timeline: ContinuityTimelineItem[] = [];
+  chapters.forEach((chapter) => {
+    (chapter.continuityNotes || []).forEach((note) => {
+      timeline.push({ chapterNumber: chapter.number, note });
+    });
+  });
+  return timeline;
+};
 
 interface ChapterWriterProps {
   onStartNewProject?: () => void;
@@ -42,12 +118,18 @@ export const ChapterWriter = ({ onStartNewProject }: ChapterWriterProps) => {
   const [newResourceName, setNewResourceName] = useState("");
   const [newResourceContent, setNewResourceContent] = useState("");
 
+  const resourceFileInputRef = useRef<HTMLInputElement | null>(null);
+  const chapterFileInputRef = useRef<HTMLInputElement | null>(null);
+
   useEffect(() => {
     const savedProject = storageUtils.getProject();
     if (savedProject) {
       setProject(savedProject);
     }
   }, []);
+
+  const continuityTimeline = useMemo(() => collectContinuityTimeline(project?.chapters ?? []), [project]);
+  const latestContinuityNotes = continuityTimeline.slice(-8);
 
   const generateNextChapter = async () => {
     if (!project) return;
@@ -81,16 +163,8 @@ export const ChapterWriter = ({ onStartNewProject }: ChapterWriterProps) => {
 
     try {
       // Build context from previous chapters
-      // We use summaries for older chapters and full content for the immediate previous chapter
-      const previousChaptersContext = project.chapters
-        .map((ch, idx) => {
-          const isLast = idx === project.chapters.length - 1;
-          if (isLast) {
-            return `Chapter ${ch.number}: ${ch.title}\n(Full Content)\n${ch.content}`;
-          }
-          return `Chapter ${ch.number}: ${ch.title}\n(Summary)\n${ch.summary || ch.content.substring(0, 500) + "..."}`;
-        })
-        .join("\n\n");
+      const contextForChapter = buildContinuityContext(project.chapters);
+      const existingContinuityNotes = project.chapters.flatMap((ch) => ch.continuityNotes || []).slice(-MAX_CONTINUITY_NOTES);
 
       // Align chapter plan with the user's preferred length
       const targetSections = chapterLengthPreset.targetSections;
@@ -100,7 +174,9 @@ export const ChapterWriter = ({ onStartNewProject }: ChapterWriterProps) => {
         config: project.config,
         chapterNumber: nextChapterNumber,
         chapterTitle,
-        previousChapters: previousChaptersContext || undefined,
+        previousChapters: contextForChapter.previousChaptersContext || undefined,
+        chapterSummaries: contextForChapter.chapterSummaries || undefined,
+        continuityBrief: contextForChapter.continuityBrief || undefined,
         resources: project.resources || [],
         targetSections,
         onInternalTOCGenerated: (toc) => {
@@ -150,16 +226,33 @@ export const ChapterWriter = ({ onStartNewProject }: ChapterWriterProps) => {
         generatedAt: new Date().toISOString(),
       };
 
-      // Generate summary for the new chapter
+      // Generate summary and continuity anchors for the new chapter
       try {
-        const summary = await geminiApi.generateChapterSummary({
-          apiKey,
-          chapterTitle: newChapter.title,
-          chapterContent: newChapter.content,
-        });
-        newChapter.summary = summary;
+        const [summary, continuityNotes] = await Promise.all([
+          geminiApi.generateChapterSummary({
+            apiKey,
+            chapterTitle: newChapter.title,
+            chapterContent: newChapter.content,
+          }),
+          geminiApi.generateContinuityNotes({
+            apiKey,
+            bookTitle: project.config.title,
+            chapterNumber: newChapter.number,
+            chapterTitle: newChapter.title,
+            chapterContent: newChapter.content,
+            existingNotes: existingContinuityNotes,
+          }),
+        ]);
+
+        if (summary) {
+          newChapter.summary = summary;
+        }
+
+        if (continuityNotes.length > 0) {
+          newChapter.continuityNotes = continuityNotes;
+        }
       } catch (err) {
-        console.error("Failed to generate summary:", err);
+        console.error("Failed to generate chapter enrichment:", err);
         // Non-critical error, continue
       }
 
@@ -193,12 +286,46 @@ export const ChapterWriter = ({ onStartNewProject }: ChapterWriterProps) => {
     }
   };
 
+  const enrichChapterContext = async (chapter: Chapter, previousContinuity: string[], bookTitle: string) => {
+    const apiKey = storageUtils.getApiKey();
+    if (!apiKey) return;
+
+    try {
+      const [summary, continuityNotes] = await Promise.all([
+        geminiApi.generateChapterSummary({
+          apiKey,
+          chapterTitle: chapter.title,
+          chapterContent: chapter.content,
+        }),
+        geminiApi.generateContinuityNotes({
+          apiKey,
+          bookTitle,
+          chapterNumber: chapter.number,
+          chapterTitle: chapter.title,
+          chapterContent: chapter.content,
+          existingNotes: previousContinuity,
+        }),
+      ]);
+
+      storageUtils.updateChapter(chapter.number, (current) => ({
+        ...current,
+        summary: summary || current.summary,
+        continuityNotes: continuityNotes.length > 0 ? continuityNotes : current.continuityNotes,
+      }));
+
+      setProject(storageUtils.getProject());
+    } catch (error) {
+      console.error("Failed to enrich chapter context", error);
+    }
+  };
+
   const handleImportChapter = () => {
     if (!project || !importContent.trim()) return;
 
     const nextChapterNumber = project.chapters.length + 1;
     const chapterTitle = project.config.tableOfContents[nextChapterNumber - 1] || `Chapter ${nextChapterNumber}`;
     const wordCount = importContent.split(/\s+/).length;
+    const previousContinuityNotes = project.chapters.flatMap((ch) => ch.continuityNotes || []).slice(-MAX_CONTINUITY_NOTES);
 
     const newChapter: Chapter = {
       number: nextChapterNumber,
@@ -218,28 +345,13 @@ export const ChapterWriter = ({ onStartNewProject }: ChapterWriterProps) => {
       summary: importContent.substring(0, 500) + "...", // Placeholder summary
     };
 
-    // Try to generate a real summary in the background
-    const apiKey = storageUtils.getApiKey();
-    if (apiKey) {
-      geminiApi.generateChapterSummary({
-        apiKey,
-        chapterTitle,
-        chapterContent: importContent,
-      }).then(summary => {
-        if (summary) {
-          // We'd need a way to update the chapter, but for now let's just use the placeholder
-          // or we could update the project again.
-          // For simplicity in this iteration, we'll stick with the placeholder or basic update if possible.
-          // Ideally storageUtils should support updating a specific chapter.
-        }
-      });
-    }
-
     storageUtils.addChapter(newChapter);
     setProject(storageUtils.getProject());
     setImportContent("");
     setShowImportDialog(false);
     toast.success(`Chapter ${nextChapterNumber} imported successfully!`);
+
+    void enrichChapterContext(newChapter, previousContinuityNotes, project.config.title);
   };
 
   const handleAddResource = () => {
@@ -277,6 +389,76 @@ export const ChapterWriter = ({ onStartNewProject }: ChapterWriterProps) => {
     toast.success("Resource deleted");
   };
 
+  const handleResourceFileUpload = async (files: FileList | null) => {
+    if (!project || !files || files.length === 0) return;
+
+    const uploads: Resource[] = [];
+    for (const file of Array.from(files)) {
+      try {
+        const text = await file.text();
+        if (!text.trim()) {
+          continue;
+        }
+        uploads.push({
+          id: crypto.randomUUID(),
+          name: file.name,
+          content: text,
+          type: "text",
+          createdAt: new Date().toISOString(),
+        });
+      } catch (error) {
+        console.error("Failed to read resource file", error);
+      }
+    }
+
+    if (uploads.length === 0) {
+      toast.error("Unable to read selected files. Please upload text-based documents.");
+      return;
+    }
+
+    const updatedProject = {
+      ...project,
+      resources: [...(project.resources || []), ...uploads],
+    };
+
+    storageUtils.saveProject(updatedProject);
+    setProject(updatedProject);
+
+    toast.success(
+      uploads.length === 1
+        ? `Uploaded resource "${uploads[0].name}"`
+        : `Uploaded ${uploads.length} resources`
+    );
+  };
+
+  const handleChapterFileUpload = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+
+    const file = files[0];
+    try {
+      const text = await file.text();
+      if (!text.trim()) {
+        toast.error("Uploaded chapter file is empty.");
+        return;
+      }
+
+      setImportContent(text);
+      setShowImportDialog(true);
+      toast.success(`Loaded "${file.name}" into the importer`);
+    } catch (error) {
+      console.error("Failed to read chapter file", error);
+      toast.error("Failed to read uploaded chapter file.");
+    }
+  };
+
+  const handleResourceUploadClick = () => {
+    resourceFileInputRef.current?.click();
+  };
+
+  const handleChapterUploadClick = () => {
+    chapterFileInputRef.current?.click();
+  };
+
   const exportBook = () => {
     if (!project) return;
 
@@ -307,12 +489,39 @@ export const ChapterWriter = ({ onStartNewProject }: ChapterWriterProps) => {
 
   const currentChapter = project.chapters[project.chapters.length - 1];
   const nextChapterNumber = project.chapters.length + 1;
-  const nextChapterTitle = project.config.tableOfContents[nextChapterNumber - 1];
+  const nextChapterTitle = project.config.tableOfContents[nextChapterNumber - 1] || `Chapter ${nextChapterNumber}`;
   const hasMoreChapters = nextChapterNumber <= project.config.tableOfContents.length;
   const totalChapters = project.config.tableOfContents.length;
 
   return (
     <div className="min-h-screen p-4 md:p-8 bg-gradient-subtle">
+      <input
+        ref={resourceFileInputRef}
+        type="file"
+        accept=".txt,.md,.rtf,.json,.markdown"
+        multiple
+        className="hidden"
+        aria-hidden="true"
+        onChange={(event) => {
+          void handleResourceFileUpload(event.target.files);
+          if (event.target) {
+            event.target.value = "";
+          }
+        }}
+      />
+      <input
+        ref={chapterFileInputRef}
+        type="file"
+        accept=".txt,.md,.rtf,.json,.markdown"
+        className="hidden"
+        aria-hidden="true"
+        onChange={(event) => {
+          void handleChapterFileUpload(event.target.files);
+          if (event.target) {
+            event.target.value = "";
+          }
+        }}
+      />
       <div className="max-w-6xl mx-auto space-y-6">
         {/* Header */}
         <Card className="shadow-medium">
@@ -327,26 +536,53 @@ export const ChapterWriter = ({ onStartNewProject }: ChapterWriterProps) => {
                   Target chapter length: {projectLengthPreset.label} ({projectLengthPreset.targetSections} sections • {projectLengthPreset.approximateWordCount})
                 </p>
               </div>
-              <Button
-                variant="outline"
-                onClick={() => setShowResourceDialog(true)}
-                className="mr-2"
-              >
-                <FileIcon className="w-4 h-4 mr-2" />
-                Resources ({project.resources?.length || 0})
-              </Button>
-              <Button
-                variant="outline"
-                onClick={exportBook}
-                disabled={project.chapters.length === 0}
-              >
-                <Download className="w-4 h-4 mr-2" />
-                Export Book
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="secondary"
+                  onClick={handleResourceUploadClick}
+                >
+                  <FileUp className="w-4 h-4 mr-2" />
+                  Upload Resource
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() => setShowResourceDialog(true)}
+                >
+                  <FileIcon className="w-4 h-4 mr-2" />
+                  Manage Resources ({project.resources?.length || 0})
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={exportBook}
+                  disabled={project.chapters.length === 0}
+                >
+                  <Download className="w-4 h-4 mr-2" />
+                  Export Book
+                </Button>
+              </div>
             </div>
             <Progress value={(project.chapters.length / totalChapters) * 100} className="mt-4" />
           </CardHeader>
         </Card>
+
+        {latestContinuityNotes.length > 0 && (
+          <Card className="shadow-soft">
+            <CardHeader>
+              <CardTitle>Continuity Snapshot</CardTitle>
+              <CardDescription>Key facts the AI is carrying forward into new chapters.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="space-y-2">
+                {latestContinuityNotes.map((item, idx) => (
+                  <div key={`${item.chapterNumber}-${idx}`} className="flex items-start gap-2 rounded-lg border p-3">
+                    <Badge variant="outline">Ch. {item.chapterNumber}</Badge>
+                    <p className="text-sm text-muted-foreground flex-1">{item.note}</p>
+                  </div>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+        )}
 
         {/* Internal TOC Display */}
         {isGenerating && internalTOC.length > 0 && (
@@ -459,18 +695,6 @@ export const ChapterWriter = ({ onStartNewProject }: ChapterWriterProps) => {
                   </>
                 )}
               </Button>
-
-              {!isGenerating && (
-                <Button
-                  size="lg"
-                  variant="outline"
-                  onClick={() => setShowImportDialog(true)}
-                  className="px-8 py-6 text-lg"
-                >
-                  <Upload className="mr-2 h-5 w-5" />
-                  Import Chapter
-                </Button>
-              )}
             </div>
           ) : (
             <Card className="shadow-medium">
@@ -504,6 +728,29 @@ export const ChapterWriter = ({ onStartNewProject }: ChapterWriterProps) => {
                 </div>
               </CardContent>
             </Card>
+          )}
+
+          {!isGenerating && (
+            <div className="flex flex-wrap justify-center gap-3">
+              <Button
+                size="lg"
+                variant="outline"
+                onClick={() => setShowImportDialog(true)}
+                className="px-8 py-6 text-lg"
+              >
+                <Upload className="mr-2 h-5 w-5" />
+                Paste Chapter
+              </Button>
+              <Button
+                size="lg"
+                variant="outline"
+                onClick={handleChapterUploadClick}
+                className="px-8 py-6 text-lg"
+              >
+                <FileUp className="mr-2 h-5 w-5" />
+                Upload Chapter
+              </Button>
+            </div>
           )}
         </div>
 
