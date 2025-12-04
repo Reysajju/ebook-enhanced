@@ -54,6 +54,7 @@ Chapter Length Goal: ${lengthPreset.label} (${lengthPreset.description})
 Target Output: Approximately ${sectionsTarget} major sections totaling ${lengthPreset.approximateWordCount}
 
 ${config.additionalInfo ? `Additional Information:\n${config.additionalInfo}\n\n` : ""}
+${config.negativePrompt ? `IMPORTANT - Things to AVOID:\n${config.negativePrompt}\n\n` : ""}
 ${resourcesText}
 
 Book Table of Contents:
@@ -175,6 +176,7 @@ Chapter Length Goal: ${lengthPreset.label} (${lengthPreset.description})
 Recommended Word Target Per Part: ${lengthPreset.partWordGoal} words
 
 ${config.additionalInfo ? `Additional Information:\n${config.additionalInfo}\n\n` : ""}
+${config.negativePrompt ? `IMPORTANT - Things to AVOID:\n${config.negativePrompt}\n\n` : ""}
 ${resourcesText}
 
 Book Table of Contents:

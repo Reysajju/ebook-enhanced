@@ -1,24 +1,24 @@
 export const CHAPTER_LENGTH_PRESETS = {
   concise: {
     label: "Concise",
-    description: "Lean chapters for summaries or fast reads",
-    targetSections: 6,
-    approximateWordCount: "~15k-20k words",
-    partWordGoal: "900-1,200",
+    description: "Under 100 pages per book (~25k words total)",
+    targetSections: 3,
+    approximateWordCount: "~2,000 words/chapter",
+    partWordGoal: "600-700",
   },
   standard: {
     label: "Standard",
-    description: "Balanced depth for most books",
-    targetSections: 12,
-    approximateWordCount: "~30k-40k words",
-    partWordGoal: "1,300-1,700",
+    description: "100-250 pages per book (~50k-60k words total)",
+    targetSections: 5,
+    approximateWordCount: "~4,500 words/chapter",
+    partWordGoal: "900-1,000",
   },
   immersive: {
     label: "Immersive",
-    description: "Maximum detail with expanded insights",
-    targetSections: 18,
-    approximateWordCount: "~50k-65k words",
-    partWordGoal: "1,800-2,300",
+    description: "250-500 pages per book (~100k+ words total)",
+    targetSections: 8,
+    approximateWordCount: "~9,000 words/chapter",
+    partWordGoal: "1,100-1,200",
   },
 } as const;
 
@@ -46,6 +46,7 @@ export interface BookConfig {
   chapterLength: ChapterLengthSetting;
   tableOfContents: string[];
   additionalInfo?: string;
+  negativePrompt?: string;
 }
 
 export interface Resource {

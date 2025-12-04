@@ -6,7 +6,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
-import { BookOpen, Plus, X } from "lucide-react";
+import { BookOpen, Plus, X, Upload } from "lucide-react";
 import { BookConfig, BookProject, CHAPTER_LENGTH_PRESETS, ChapterLengthSetting, DEFAULT_CHAPTER_LENGTH, getChapterLengthPreset, Resource } from "@/types/book";
 import { storageUtils } from "@/lib/storage";
 
@@ -28,6 +28,7 @@ export const BookSetup = ({ onComplete, existingProject, inline = false }: BookS
     chapterLength: DEFAULT_CHAPTER_LENGTH,
     tableOfContents: [""],
     additionalInfo: "",
+    negativePrompt: "",
   };
 
   const [config, setConfig] = useState<BookConfig>(() => {
@@ -74,6 +75,35 @@ export const BookSetup = ({ onComplete, existingProject, inline = false }: BookS
     toast.success("Resource added!");
   };
 
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const validExtensions = ['.txt', '.md', '.json'];
+    const ext = file.name.substring(file.name.lastIndexOf('.')).toLowerCase();
+    if (!validExtensions.includes(ext)) {
+      toast.error("Only .txt, .md, and .json files are supported");
+      return;
+    }
+
+    try {
+      const content = await file.text();
+      const newResource: Resource = {
+        id: crypto.randomUUID(),
+        name: file.name,
+        content,
+        type: "text",
+        createdAt: new Date().toISOString(),
+      };
+      setResources([...resources, newResource]);
+      toast.success(`Resource "${file.name}" added!`);
+    } catch (err) {
+      toast.error("Failed to read file");
+    }
+    // Reset file input
+    e.target.value = '';
+  };
+
   const removeResource = (id: string) => {
     setResources(resources.filter(r => r.id !== id));
   };
@@ -92,7 +122,6 @@ export const BookSetup = ({ onComplete, existingProject, inline = false }: BookS
     if (existingProject) {
       const updatedProject: BookProject = {
         ...existingProject,
-        ...existingProject,
         config: { ...config, tableOfContents: filteredTOC },
         resources,
         updatedAt: new Date().toISOString(),
@@ -105,7 +134,6 @@ export const BookSetup = ({ onComplete, existingProject, inline = false }: BookS
 
     const project: BookProject = {
       id: Date.now().toString(),
-      config: { ...config, tableOfContents: filteredTOC },
       config: { ...config, tableOfContents: filteredTOC },
       chapters: [],
       resources,
@@ -194,35 +222,34 @@ export const BookSetup = ({ onComplete, existingProject, inline = false }: BookS
                 <Label htmlFor="additionalInfo">Additional Information (Optional)</Label>
                 <Textarea id="additionalInfo" placeholder="Any other details the AI should know" value={config.additionalInfo} onChange={(e) => setConfig({ ...config, additionalInfo: e.target.value })} rows={3} />
               </div>
+
+              <div className="space-y-2 md:col-span-2">
+                <Label htmlFor="negativePrompt">Negative Prompt (Optional)</Label>
+                <Textarea
+                  id="negativePrompt"
+                  placeholder="Things the AI should AVOID (e.g., 'Do not use cliffhangers, avoid clichés, no violence')"
+                  value={config.negativePrompt}
+                  onChange={(e) => setConfig({ ...config, negativePrompt: e.target.value })}
+                  rows={3}
+                />
+                <p className="text-xs text-muted-foreground">Specify content, styles, or patterns the AI should avoid</p>
+              </div>
             </div>
 
             <div className="space-y-4 pt-4 border-t">
               <Label className="text-lg">Reference Materials & Resources</Label>
-              <CardDescription>Upload character sheets, world details, or any context the AI needs.</CardDescription>
+              <CardDescription>Upload documents (.txt, .md, .json) with character sheets, world details, or any context the AI needs.</CardDescription>
 
-              <div className="grid gap-4 md:grid-cols-2">
-                <div className="space-y-2">
-                  <Label>Resource Name</Label>
-                  <Input
-                    placeholder="e.g., Character: Protagonist"
-                    value={newResourceName}
-                    onChange={(e) => setNewResourceName(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label>Content</Label>
-                  <Textarea
-                    placeholder="Paste details here..."
-                    value={newResourceContent}
-                    onChange={(e) => setNewResourceContent(e.target.value)}
-                    rows={3}
-                  />
-                </div>
-                <div className="md:col-span-2">
-                  <Button type="button" onClick={addResource} variant="secondary" className="w-full">
-                    <Plus className="w-4 h-4 mr-2" /> Add Resource
-                  </Button>
-                </div>
+              <div className="flex items-center gap-4">
+                <Input
+                  type="file"
+                  accept=".txt,.md,.json"
+                  onChange={handleFileUpload}
+                  className="flex-1"
+                />
+                <Button type="button" variant="secondary" onClick={() => document.querySelector<HTMLInputElement>('input[type=file]')?.click()}>
+                  <Upload className="w-4 h-4 mr-2" /> Upload File
+                </Button>
               </div>
 
               {resources.length > 0 && (
