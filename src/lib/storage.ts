@@ -78,6 +78,21 @@ export const storageUtils = {
     }
   },
 
+  updateChapter: (chapterNumber: number, updater: (chapter: Chapter) => Chapter) => {
+    const project = storageUtils.getProject();
+    if (!project) return null;
+
+    const index = project.chapters.findIndex((chapter) => chapter.number === chapterNumber);
+    if (index === -1) return null;
+
+    const updatedChapter = updater(project.chapters[index]);
+    project.chapters[index] = updatedChapter;
+    project.updatedAt = new Date().toISOString();
+    storageUtils.saveProject(project);
+
+    return updatedChapter;
+  },
+
   // Reset project and start new one
   resetProjectData: () => {
     sessionStorage.removeItem(BOOK_PROJECT_STORAGE);

@@ -71,6 +71,7 @@ export interface Chapter {
   sections: ChapterSection[];
   content: string;
   summary?: string; // New field for context awareness
+  continuityNotes?: string[]; // Canonical facts captured after generation
   wordCount: number;
   generatedAt: string;
 }

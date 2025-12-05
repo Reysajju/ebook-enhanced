@@ -16,6 +16,8 @@ export interface GenerateChapterParams {
   chapterNumber: number;
   chapterTitle: string;
   previousChapters?: string;
+  chapterSummaries?: string;
+  continuityBrief?: string;
   resources?: Resource[];
   targetSections?: number;
   onSectionComplete?: (section: ChapterSection, sectionIndex: number, totalSections: number) => void;
@@ -29,6 +31,8 @@ export const geminiApi = {
     chapterNumber,
     chapterTitle,
     previousChapters = "",
+    chapterSummaries = "",
+    continuityBrief = "",
     resources = [],
     targetSections,
   }: Omit<GenerateChapterParams, "onSectionComplete" | "onInternalTOCGenerated">): Promise<string[]> {
@@ -57,10 +61,13 @@ ${config.additionalInfo ? `Additional Information:\n${config.additionalInfo}\n\n
 ${config.negativePrompt ? `IMPORTANT - Things to AVOID:\n${config.negativePrompt}\n\n` : ""}
 ${resourcesText}
 
+${chapterSummaries ? `Recent chapter summaries:\n${chapterSummaries}\n\n` : ""}
+${continuityBrief ? `Continuity anchors that must be preserved:\n${continuityBrief}\n\n` : ""}
+
 Book Table of Contents:
 ${config.tableOfContents.map((title, idx) => `${idx + 1}. ${title}`).join("\n")}
 
-${previousChapters ? `Previous chapters context:\n${previousChapters}\n\n` : ""}
+${previousChapters ? `Detailed context from the most recent chapters:\n${previousChapters}\n\n` : ""}
 
 TASK: Create a detailed internal table of contents (section breakdown) for this chapter. This chapter should be comprehensive and in-depth, with approximately ${sectionsTarget} major sections. Each section should cover a substantial topic within the chapter.
 
@@ -139,6 +146,8 @@ Return ONLY the numbered list, nothing else:`;
     previousParts = "",
     previousSections = "",
     previousChapters = "",
+    chapterSummaries = "",
+    continuityBrief = "",
     resources = [],
   }: {
     apiKey: string;
@@ -153,6 +162,8 @@ Return ONLY the numbered list, nothing else:`;
     previousParts?: string;
     previousSections?: string;
     previousChapters?: string;
+    chapterSummaries?: string;
+    continuityBrief?: string;
     resources?: Resource[];
   }): Promise<string> {
     const lengthPreset = getChapterLengthPreset(config.chapterLength);
@@ -182,10 +193,13 @@ ${resourcesText}
 Book Table of Contents:
 ${config.tableOfContents.map((title, idx) => `${idx + 1}. ${title}`).join("\n")}
 
+${chapterSummaries ? `Recap of prior chapters (for continuity):\n${chapterSummaries}\n\n` : ""}
+${continuityBrief ? `Continuity anchors that must remain consistent:\n${continuityBrief}\n\n` : ""}
+
 Chapter ${chapterNumber} Internal Structure:
 ${internalTOC.map((title, idx) => `  ${idx + 1}. ${title}`).join("\n")}
 
-${previousChapters ? `Previous chapters context:\n${previousChapters}\n\n` : ""}
+${previousChapters ? `Detailed context from recent chapters:\n${previousChapters}\n\n` : ""}
 
 ${previousSections ? `Previous sections in this chapter:\n${previousSections}\n\n` : ""}
 
@@ -206,8 +220,10 @@ Write comprehensive content with rich detail. Aim for around ${lengthPreset.part
 - Concrete examples and case studies
 - Engaging narrative that flows naturally from previous content
 - Complete consistency with the writing style, theme, and mode
+- Impeccable continuity with every anchor listed above (no contradictions in facts, names, or chronology)
+- Progression of the plot without re-telling events that already occurred; only reference past moments briefly when relevant
 
-${partNumber > 1 ? "Continue seamlessly from where the previous part left off. " : ""}Begin writing now (content only, no labels):`;
+${partNumber > 1 ? "Continue seamlessly from where the previous part left off, building directly on the previous sentences. " : ""}Always move the story forward and avoid redundancy. Begin writing now (content only, no labels):`;
 
     try {
       const response = await fetch(`${GEMINI_API_URL}?key=${apiKey}`, {
@@ -266,6 +282,8 @@ ${partNumber > 1 ? "Continue seamlessly from where the previous part left off. "
     internalTOC,
     previousSections = "",
     previousChapters = "",
+    chapterSummaries = "",
+    continuityBrief = "",
     resources = [],
     onPartComplete,
   }: {
@@ -278,6 +296,8 @@ ${partNumber > 1 ? "Continue seamlessly from where the previous part left off. "
     internalTOC: string[];
     previousSections?: string;
     previousChapters?: string;
+    chapterSummaries?: string;
+    continuityBrief?: string;
     resources?: Resource[];
     onPartComplete?: (partContent: string, partNumber: number, totalParts: number) => void;
   }): Promise<string> {
@@ -302,6 +322,8 @@ ${partNumber > 1 ? "Continue seamlessly from where the previous part left off. "
         previousParts: previousParts || undefined,
         previousSections,
         previousChapters,
+        chapterSummaries,
+        continuityBrief,
         resources,
       });
 
@@ -323,6 +345,8 @@ ${partNumber > 1 ? "Continue seamlessly from where the previous part left off. "
     chapterNumber,
     chapterTitle,
     previousChapters = "",
+    chapterSummaries = "",
+    continuityBrief = "",
     resources = [],
     targetSections,
     onSectionComplete,
@@ -346,6 +370,8 @@ ${partNumber > 1 ? "Continue seamlessly from where the previous part left off. "
       chapterNumber,
       chapterTitle,
       previousChapters,
+      chapterSummaries,
+      continuityBrief,
       resources,
       targetSections: sectionsTarget,
     });
@@ -374,6 +400,8 @@ ${partNumber > 1 ? "Continue seamlessly from where the previous part left off. "
         internalTOC,
         previousSections: previousSectionsContext,
         previousChapters,
+        chapterSummaries,
+        continuityBrief,
         resources,
         onPartComplete: (partContent, partNum, totalParts) => {
           if (onPartProgress) {
@@ -443,6 +471,74 @@ ${chapterContent.substring(0, 50000)}... (truncated if too long)`;
     } catch (error) {
       console.error("Error generating summary:", error);
       return "";
+    }
+  },
+
+  async generateContinuityNotes({
+    apiKey,
+    bookTitle,
+    chapterNumber,
+    chapterTitle,
+    chapterContent,
+    existingNotes = [],
+  }: {
+    apiKey: string;
+    bookTitle: string;
+    chapterNumber: number;
+    chapterTitle: string;
+    chapterContent: string;
+    existingNotes?: string[];
+  }): Promise<string[]> {
+    const trimmedContent = chapterContent.length > 12000
+      ? `${chapterContent.substring(0, 12000)}...
+
+(Chapter content truncated for brevity)`
+      : chapterContent;
+
+    const priorNotes = existingNotes.length > 0
+      ? existingNotes.map((note, idx) => `${idx + 1}. ${note}`).join("\n")
+      : "No continuity anchors recorded yet.";
+
+    const prompt = `You are the continuity editor for the book "${bookTitle}".
+
+Existing continuity anchors:
+${priorNotes}
+
+New chapter #${chapterNumber} (${chapterTitle}) content to analyze:
+${trimmedContent}
+
+TASK: Extract 5-8 bullet-point continuity anchors introduced, resolved, or updated in this chapter. Each bullet must capture a single canonical fact, character state, relationship change, or unresolved thread that future chapters must respect. Avoid duplicating existing anchors unless something materially changed—note the update if so. Format strictly as "- fact" per line.`;
+
+    try {
+      const response = await fetch(`${GEMINI_API_URL}?key=${apiKey}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0.5,
+            topK: 32,
+            topP: 0.9,
+            maxOutputTokens: 1024,
+          },
+        }),
+      });
+
+      if (!response.ok) {
+        return [];
+      }
+
+      const data = await response.json();
+      const generatedText = data.candidates?.[0]?.content?.parts?.[0]?.text || "";
+      const notes = generatedText
+        .split("\n")
+        .map((line) => line.replace(/^[-*\d.\s]+/, "").trim())
+        .filter((line) => line.length > 0);
+
+      return notes.slice(0, 8);
+    } catch (error) {
+      console.error("Error generating continuity notes:", error);
+      return [];
     }
   },
 
